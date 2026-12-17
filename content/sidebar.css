@@ -1,15 +1,14 @@
-/* Wavelength — Warm design system: floating button + card
-   Colors: terracotta/ochre/sand palette
-   Fonts: Inter Tight (body), Fraunces SuperSoft (display) */
+/* Wavelength floating button and card: terracotta/ochre/sand palette,
+   Inter Tight (body), Fraunces SuperSoft (display). */
 
-/* ─── Font loading (injected dynamically by gmail.js via chrome.runtime.getURL) ── */
-/* Font families: 'WL Inter Tight' (body), 'WL Fraunces' (display)
-   These @font-face rules are injected at runtime — see gmail.js injectFonts() */
+/* Fonts: 'WL Inter Tight' (body) and 'WL Fraunces' (display). Their @font-face
+   rules are injected at runtime by gmail.js injectFonts(), via
+   chrome.runtime.getURL. */
 
-/* ─── Button ──────────────────────────────────────────────────────── */
+/* Button */
 /* One button per compose. .wl-btn-wrap is a 44px box (button + badge) that is
    absolutely positioned inside Gmail's Send row (.aDh) and resolves against
-   .aDj, the row's own positioned wrapper on both surfaces — so it rides the
+   .aDj, the row's own positioned wrapper on both surfaces, so it rides the
    row wherever Gmail puts it, pinned or not, with no measuring. --body is the
    fallback when no row exists: fixed, top/left set in gmail.js against the
    visible compose (the Option B clamp). */
@@ -81,7 +80,7 @@
   box-shadow: 0 1px 3px rgba(74, 33, 21, 0.10);
 }
 
-/* Tiny spinner inside button */
+/* Spinner inside the button */
 .wl-btn-spinner {
   width: 16px;
   height: 16px;
@@ -135,7 +134,7 @@
   font-size: 11px;
 }
 
-/* Tooltip — hover AND focus (not title). Right-anchored: a centred tip is
+/* Tooltip on hover AND focus (not title). Right-anchored: a centred tip is
    clipped by the dialog 48px from its edge. Hidden while the card is open. */
 .wl-btn[data-tip]::after {
   content: attr(data-tip);
@@ -180,8 +179,8 @@
   display: none;
 }
 
-/* ─── Floating card ───────────────────────────────────────────────── */
-/* position:fixed on document.body — pixel top/left set by positionCoachingCard.
+/* Floating card */
+/* position:fixed on document.body; pixel top/left set by positionCoachingCard.
    Do not restore host-relative bottom/right or .wl-card-below percentages; those
    pin to the viewport under fixed and break the new-compose dialog (WL-050). */
 .wl-card {
@@ -253,9 +252,8 @@
   color: #5B4F3E;
 }
 
-/* One scroll region only — the rewrite box. Body must not also scroll
-   (that was the dual-scrollbar bug in the live card). Matches the artifact:
-   rewrite scrolls; actions / tip stay put. */
+/* One scroll region only: the rewrite box. Body must not also scroll, or the
+   card shows two scrollbars. The rewrite scrolls; actions and tip stay put. */
 .wl-card-body {
   padding: 12px;
   overflow: hidden;
@@ -286,7 +284,7 @@
   background: #C9BCA6;
 }
 
-/* ─── Card content states ─────────────────────────────────────────── */
+/* Card content states */
 .wl-hint {
   color: #A08F75;
   font-size: 12px;
@@ -352,7 +350,7 @@
   to { transform: rotate(360deg); }
 }
 
-/* ─── Style tag (header) ──────────────────────────────────────────── */
+/* Style tag (header) */
 .wl-tag {
   font-size: 10px;
   font-weight: 600;
@@ -364,7 +362,7 @@
   flex-shrink: 0;
 }
 
-/* ─── Subject row — inline ────────────────────────────────────────── */
+/* Subject row (inline) */
 .wl-subject-row {
   display: flex;
   align-items: center;
@@ -417,7 +415,7 @@
   background: #F0EBE4;
 }
 
-/* ─── Rewrite section ─────────────────────────────────────────────── */
+/* Rewrite section */
 .wl-rewrite-section {
   margin-bottom: 8px;
 }
@@ -430,7 +428,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: #1A1612;
-  /* Artifact: rewrite is the only scroll region; keep actions/tip visible. */
+  /* The rewrite is the only scroll region; actions and tip stay visible. */
   max-height: 118px;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -459,7 +457,7 @@
   accent-color: #D46A3A;
 }
 
-/* ─── Action buttons ──────────────────────────────────────────────── */
+/* Action buttons */
 .wl-actions {
   display: flex;
   gap: 6px;
@@ -527,7 +525,7 @@
   opacity: 1;
 }
 
-/* Applied pill — occupies the primary flex slot; not a button */
+/* Applied pill: takes the primary flex slot, but is not a button */
 .wl-done {
   flex: 1;
   display: flex;
@@ -548,7 +546,7 @@
   flex-shrink: 0;
 }
 
-/* 32px icon buttons — Regenerate + Undo */
+/* 32px icon buttons: Regenerate and Undo */
 .wl-btn-icon {
   position: relative;
   box-sizing: border-box;
@@ -588,7 +586,7 @@
   display: block;
 }
 
-/* Tooltip — hover AND focus (not title) */
+/* Tooltip on hover AND focus (not title) */
 .wl-btn-icon::after {
   content: attr(data-tip);
   position: absolute;
@@ -634,7 +632,7 @@
   display: none;
 }
 
-/* Action-row icons sit near the card edge — anchor right so centred
+/* Action-row icons sit near the card edge: anchor right so centred
    tips are not clipped by .wl-card / .wl-card-body overflow:hidden. */
 .wl-actions .wl-btn-icon::after {
   left: auto;
@@ -685,7 +683,7 @@
   }
 }
 
-/* ─── Coaching tip ────────────────────────────────────────────────── */
+/* Coaching tip */
 .wl-tip {
   font-size: 11px;
   color: #5B4F3E;
@@ -699,7 +697,7 @@
   color: #3E352A;
 }
 
-/* ─── Legacy error class (kept for any residual callers) ───────────── */
+/* Legacy error class (kept for any residual callers) */
 .wl-error {
   color: #B8372B;
   font-size: 12px;

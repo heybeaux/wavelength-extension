@@ -1,11 +1,11 @@
-// Wavelength Chrome Extension — Background Service Worker
-// Manages auth token storage and proxies API calls for content scripts
+// Wavelength Chrome extension background service worker: stores the auth
+// session and proxies API calls for content scripts.
 
 const API_BASE = 'https://api-production-dad4.up.railway.app/api/v1';
 const TRUSTED_WEB_ORIGIN = 'https://mywavelength.ai';
 
 // Production Supabase (wavelength project). The publishable key is public by
-// design and safe here — never put an sb_secret_ key in this folder, which is
+// design and safe here. Never put an sb_secret_ key in this folder: it is
 // mirrored to a public repo on merge. Keep in sync with manifest.json's
 // host_permissions entry, which names this same host.
 const SUPABASE_URL = 'https://hgxtfkazzjtetddkdmgs.supabase.co';
@@ -22,13 +22,12 @@ const STORAGE_KEYS = {
 // Serialises every read-decide-exchange-persist cycle. It is a queue, not a
 // shared result: each caller runs its own critical section once it holds the
 // lock, so a forced refresh after a 401 never inherits an earlier call's
-// decision that the token was still fresh. Coalescing did exactly that.
+// decision that the token was still fresh (coalescing callers would).
 let sessionLock = Promise.resolve();
 
-// Bumped on sign-out. A refresh already in flight when the user signs out must
-// not write its result afterwards — the new pair would be valid (sign-out
-// revoked the *old* refresh token), leaving the extension authenticated after
-// the user believed they had left.
+// Bumped on sign-out. A refresh in flight at sign-out must not write its result:
+// the new pair would be valid (sign-out revoked the old refresh token), leaving
+// the extension signed in after the user believed they had left.
 let sessionGeneration = 0;
 
 function withSessionLock(fn) {
@@ -64,16 +63,9 @@ function decodeJwtExp(accessToken) {
   }
 }
 
-// Carries over the sanity check the old SET_TOKEN handler had: reject obvious
-// junk — an empty string, a truncated paste, a placeholder — before it reaches
-// storage. A real access token is a JWT of several hundred characters, so 20 is
-// a floor, not validation of the token itself.
-//
-// It applies to the ACCESS token only. Supabase refresh tokens are short —
-// 12 characters in practice — so the same floor would silently discard every
-// one of them, leaving a session that looks signed in and cannot refresh.
-// That is precisely the bug this whole change exists to fix, and an earlier
-// version of this file reintroduced it. Caught in a browser, not in review.
+// Rejects junk (empty, truncated, placeholder) before storage. Access tokens
+// only: Supabase refresh tokens are about 12 characters, so this floor would
+// discard them all and leave a session that can't refresh.
 const MIN_ACCESS_TOKEN_LENGTH = 20;
 
 function normalizeSession(input) {
@@ -84,8 +76,8 @@ function normalizeSession(input) {
   ) {
     return null;
   }
-  // No length floor here — see the note above. Non-empty string is the only
-  // thing we can safely require of a refresh token.
+  // No length floor for refresh tokens (see MIN_ACCESS_TOKEN_LENGTH): non-empty
+  // is all we can safely require.
   const refreshToken =
     typeof input.refresh_token === 'string' && input.refresh_token.length > 0
       ? input.refresh_token
@@ -226,14 +218,9 @@ async function exchangeRefreshToken(refreshToken) {
   return { kind: 'ok', accessToken: session.access_token };
 }
 
-// One body for both callers. `force` is the difference: ensureFreshToken skips
-// the exchange when the token is still fresh, forceRefreshOnce always attempts
-// it because the caller has just been told the token is dead.
-//
-// Both run INSIDE the lock, and read storage inside it too. Reading outside
-// would let two callers see the same refresh token and both spend it — and
-// with reuse detection on for this project, the second spend revokes the whole
-// session.
+// `force` skips the freshness check (the caller just got a 401). Storage is read
+// inside the lock: two callers spending the same refresh token trips Supabase
+// reuse detection, which revokes the whole session.
 async function runRefresh({ force }) {
   const session = await getStoredSession();
 
@@ -270,7 +257,7 @@ async function runRefresh({ force }) {
     return null;
   }
 
-  // Transient — network, 429, 5xx. Keep the session and let the caller carry
+  // Transient (network, 429, 5xx): keep the session and let the caller carry
   // on with the token it has.
   return force ? null : session.access_token;
 }
@@ -298,15 +285,10 @@ async function revokeRemoteSession(accessToken) {
   }
 }
 
-// One-shot migration for installs that predate this change: they hold an access
-// token and no refresh token, so they still expire in an hour. While that access
-// token is still valid it is enough to mint a proper session, and the user never
-// sees a sign-in prompt.
-//
-// This runs on every service worker wake, which is often. It must therefore
-// remember what happened, or a permanent failure becomes a permanent retry loop
-// against a rate-limited endpoint. It previously recorded only 401s, so a 404 —
-// exactly what production returns until this ships — retried forever.
+// One-shot upgrade for legacy installs holding an access token but no refresh
+// token: a still-valid access token mints a full session with no sign-in prompt.
+// Runs on every service worker wake, so failures are recorded (sentinel or
+// backoff); otherwise it retry-loops against a rate-limited endpoint.
 const UPGRADE_BACKOFF_MS = 60 * 60 * 1000;
 
 async function maybeUpgradeLegacySession() {
@@ -338,10 +320,9 @@ async function maybeUpgradeLegacySession() {
       },
     });
 
-    // 429 is a 4xx but is the one that WILL succeed later — it must fall
-    // through to the backoff, not the permanent sentinel. Anything else in the
-    // 4xx range means retrying cannot help until the user signs in again:
-    // 401 expired, 403 no verified email, 404 endpoint not deployed.
+    // 429 will succeed later, so it falls through to the backoff, not the
+    // permanent sentinel. Other 4xx cannot succeed until the user signs in
+    // again: 401 expired, 403 no verified email, 404 endpoint not deployed.
     if (res.status !== 429 && res.status >= 400 && res.status < 500) {
       await chrome.storage.local.set({ [STORAGE_KEYS.upgradeFailed]: true });
       return;
@@ -352,9 +333,8 @@ async function maybeUpgradeLegacySession() {
 
     const session = await res.json();
 
-    // Same rule as the refresh path: this fetch was in flight for a while, and
-    // the user may have signed out during it. Commit on the lock, and only if
-    // the session we started from is still the current one.
+    // As in the refresh path, the user may have signed out mid-fetch: commit on
+    // the lock, and only if the starting session is still current.
     await withSessionLock(async () => {
       if (generation !== sessionGeneration) return;
       await setSession(session);
@@ -378,11 +358,9 @@ function storeIncomingAuth(message) {
   if (!session) {
     return Promise.reject(new Error('Invalid token'));
   }
-  // On the lock, and bumping the generation, for two reasons. A refresh still
-  // in flight from the previous session must not overwrite the session we are
-  // about to write. And a fresh sign-in clears the upgrade sentinel and
-  // backoff — without that, signing in again without an explicit sign-out
-  // first would carry stale state from a failed upgrade.
+  // On the lock with a generation bump, so an in-flight refresh from the old
+  // session cannot overwrite this one. Clears the upgrade sentinel and backoff,
+  // or re-signing in without a sign-out keeps a failed upgrade's stale state.
   return withSessionLock(async () => {
     sessionGeneration += 1;
     await setSession(session);
@@ -440,20 +418,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.type === 'CLEAR_TOKEN') {
-    // Sign-out now revokes the refresh token at Supabase before clearing
-    // storage, so this message has an effect that outlives the browser. It was
-    // unguarded while it only deleted a local copy; that is no longer a fair
-    // trade. The popup is the only legitimate sender and runs at the extension
-    // origin, so content scripts — including anything injected into a Gmail
-    // tab — cannot reach it.
+    // Sign-out revokes the refresh token at Supabase, so only the popup (the
+    // extension origin) may send this. Content scripts, including anything
+    // injected into a Gmail tab, are refused.
     if (!isExtensionSender(sender)) {
       sendResponse({ success: false, error: 'Untrusted sender' });
       return false;
     }
-    // Runs on the session lock so it cannot interleave with a refresh that is
-    // mid-write. Without that, sign-out could clear storage between the
-    // generation check and the write, and the refresh would resurrect the
-    // session milliseconds later.
+    // On the session lock: otherwise sign-out could clear storage between a
+    // refresh's generation check and its write, resurrecting the session.
     withSessionLock(async () => {
       const session = await getStoredSession().catch(() => null);
       if (session?.access_token) {
@@ -549,8 +522,8 @@ async function handleApiCall(endpoint, method = 'GET', body = null) {
   }
 
   if (res.status === 401) {
-    // Refresh already had its one chance above. On the lock, like every other
-    // session mutation, so it cannot land in the middle of one.
+    // Refresh already had its one chance. On the lock, like every other session
+    // mutation, so it cannot land in the middle of one.
     await withSessionLock(() => clearSession());
     chrome.runtime.sendMessage({ type: 'AUTH_EXPIRED' }).catch(() => {});
     throw new Error('Your session has expired. Please sign in again.');

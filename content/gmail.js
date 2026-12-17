@@ -1,13 +1,9 @@
-// Wavelength Gmail Content Script — Grammarly-style button + card
-// One small circular button per compose, in Gmail's Send row; one floating
-// card that follows whichever compose has the cursor (WL-005).
+// Wavelength Gmail content script: one button per compose in Gmail's Send row,
+// one shared card that follows whichever compose has the cursor (WL-005).
 //
-// Runs as a content script in Gmail, and is also `require`d by the Jest suite
-// so the card's real behaviour can be asserted rather than reimplemented.
-// IN_EXTENSION gates every top-level side effect — listener registration and
-// the startup scan — so requiring this file in jsdom defines the functions and
-// starts nothing. It is true in any real browser context, so the shipped
-// behaviour is unchanged. See the CommonJS export at the end of the file.
+// Also `require`d by the Jest suite (CommonJS export at the end). IN_EXTENSION
+// gates every top-level side effect, so requiring this file in jsdom starts
+// nothing. Guard any new top-level side effect with it, or the suite cannot load.
 const IN_EXTENSION =
   typeof chrome !== 'undefined' && !!chrome.runtime && !!chrome.runtime.id;
 
@@ -19,7 +15,7 @@ const CARD_ID = 'wl-coaching-card';
 const CARD_WIDTH_PX = 300;
 const CARD_GAP_PX = 8;
 const CARD_VIEWPORT_PAD_PX = 8;
-const GMAIL_TOP_CHROME_PX = 64; // sticky header — keep the fixed card out from under it
+const GMAIL_TOP_CHROME_PX = 64; // sticky header: keep the fixed card out from under it
 const BTN_SIZE_PX = 32;
 const BTN_BOTTOM_PAD_PX = 8;
 const BTN_RIGHT_PAD_PX = 48;
@@ -60,8 +56,8 @@ let cardFollowResizeHandler = null;
 let cardHostResizeObserver = null;
 let cardVisibilityObserver = null;
 
-// One follower for every body-mounted button (the fallback mount, §4 of the
-// plan). Installed only while at least one such button exists.
+// One follower for every body-mounted button (the fallback mount). Installed
+// only while at least one such button exists.
 let bodyFollowRaf = null;
 let bodyFollowHandler = null;
 
@@ -80,9 +76,9 @@ const EMAIL_NEGATIVE_TTL_MS = 60 * 1000;
 // Multi-level undo for Apply / subject Use (Cmd+Z does not cover Range writes).
 const WL_UNDO_CAP = 10;
 const UNDO_REFUSE_REASON =
-  "Can't undo safely — the draft changed shape after applying. Edit the text directly instead.";
+  "Can't undo safely: the draft changed shape after applying. Edit the text directly instead.";
 
-// Stroke-outline icons (exact paths from docs/plans/card-undo-and-ui.md). Do not substitute.
+// Stroke-outline icons matching the card design. Do not swap in an icon library's filled icons.
 const WL_ICON_REGEN =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>';
 const WL_ICON_UNDO =
@@ -93,13 +89,12 @@ const WL_ICON_TICK =
 const WL_BTN_LOGO =
   '<svg viewBox="0 0 200 200" width="20" height="20" aria-hidden="true"><path d="M 44 54 L 76 146 L 108 85 L 128 128 L 156 92" fill="none" stroke="currentColor" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-// Same two selectors the compose scanner used; a compose editable is one of these.
+// Popup compose, then inline reply and forward.
 const COMPOSE_EDITABLE_SELECTOR =
   '[role="dialog"] [contenteditable="true"][aria-label], [contenteditable="true"][aria-label="Message Body"]';
 
 // ─── Per-compose state ───────────────────────────────────────────────
-// Everything that used to be a module-level "the compose" variable lives here,
-// one object per editable. Four pieces stay on the element itself because the
+// One object per editable. Four pieces stay on the element itself because the
 // card code reads them there: `_wlUndoStack`, `_wlSource`, `_wlLastResult`,
 // `_wlWantFooter`.
 function createComposeState(el) {
@@ -135,7 +130,7 @@ function createComposeState(el) {
     applying: false, // our own write is in progress: observers and input must stand down
     card: null, // { status, data }: the last updateCard for this compose, painted or not
     appliedEventId: null, // the result whose rewrite is in the box; drives the Applied pill
-    status: 'idle', // idle | analyzing | ready | attention | error — drives the badge
+    status: 'idle', // idle | analyzing | ready | attention | error: drives the badge
   };
 }
 
@@ -200,7 +195,6 @@ function holdPendingAnalysis(state, { rowOnly } = {}) {
   if (rowOnly !== undefined) state.heldRun = { rowOnly: rowOnly || !!state.heldRun?.rowOnly };
 }
 
-// ─── Bootstrap ───────────────────────────────────────────────────────
 // ─── Auth check ──────────────────────────────────────────────────────
 async function checkAuth() {
   let token = null;
@@ -230,11 +224,9 @@ if (IN_EXTENSION) {
 }
 
 // ─── Compose discovery ───────────────────────────────────────────────
-// Composes are found by focus, never by scanning the page: the moment the
-// cursor lands anywhere in a compose (body, To, Subject) that compose is
-// registered if new and made active. Nothing runs between focus changes.
-// One call registers every document-level listener this file owns; it is
-// idempotent so the suite can install it too.
+// Composes are found by focus, never by scanning the page: focus anywhere in a
+// compose registers it if new and makes it active. Registers every document-level
+// listener this file owns; idempotent so the suite can install it too.
 function installDiscovery() {
   if (discoveryInstalled) return;
   discoveryInstalled = true;
@@ -331,11 +323,9 @@ function clearRecipientPoll(state) {
   }
 }
 
-// Wait for extractRecipientEmails to resolve, then analyse once. Replaces the
-// bare attach-time call — Gmail often renders the body before the To row.
-// Non-empty is safe: extractRecipientEmails only counts chips in a compose
-// To/Cc/Bcc row, so thread-header chips cannot satisfy the stop (WL-047).
-// A setTimeout chain, not an interval: it dies with its compose (WL-023).
+// Wait for recipient chips, then analyse once: Gmail often renders the body
+// before the To row. Only compose To/Cc/Bcc chips count, so thread-header chips
+// cannot end the wait (WL-047). A setTimeout chain dies with its compose (WL-023).
 function pollForRecipientThenAnalyze(state) {
   clearRecipientPoll(state);
   const startedAt = Date.now();
@@ -357,10 +347,9 @@ function pollForRecipientThenAnalyze(state) {
   tick();
 }
 
-// One debounce per compose. A row-only schedule (the To row moved, nothing
-// else) never retries a failed or no-profile run: Gmail collapses and expands
-// the row on every focus and blur, and that must not re-send a request. Any
-// other trigger armed while the timer is pending upgrades the run.
+// A row-only run (the To row moved, nothing else) never retries a failed or
+// no-profile run: Gmail folds the row on every focus and blur, which must not
+// re-send. Any other trigger armed while the timer is pending upgrades the run.
 function scheduleAnalysis(state, { rowOnly = false } = {}) {
   state.rowOnlyRun = state.debounceTimer !== null ? state.rowOnlyRun && rowOnly : rowOnly;
   clearTimeout(state.debounceTimer);
@@ -372,17 +361,10 @@ function scheduleAnalysis(state, { rowOnly = false } = {}) {
   }, DEBOUNCE_MS);
 }
 
-// The To row is an input like the body: a chip added or removed re-runs the
-// analysis through the same debounce (WL-007, WL-010). Observed on the
-// compose's close root (the popup dialog, or the inline reply's `.M9`), else
-// the compose surface, not on the row itself: the row does not exist yet when
-// an empty compose registers, and Gmail rebuilds it on a From-alias switch.
-// Only mutations that touch a recipient row count. The editable has its own
-// observer, our button lives in the Send row, and Gmail's autosave and toolbar
-// churn must never hold the typing debounce back or loop through our own
-// badge writes. No `applying` gate: apply never writes the row, and a chip
-// added during that window must not be lost. While the attach-time poll is
-// waiting for the row it owns the first run.
+// Chip changes re-run the analysis via the same debounce (WL-007, WL-010).
+// Observes the close root, not the row (absent on an empty compose, rebuilt on
+// an alias switch). No `applying` gate, so a chip added mid-apply is not lost.
+// See docs/chrome-extension.md, "Four guards worth understanding".
 function observeRecipientRow(state) {
   const root = state.closeRoot || composeSurfaceFor(state.el);
   if (!root || state.el.contains(root)) return;
@@ -430,8 +412,7 @@ function registerCompose(composeEl) {
 
   mountButton(state);
 
-  // Listen for input with debounce — a closure per compose, so typing in one
-  // compose can never reset another's timer.
+  // A closure per compose, so typing in one never resets another's timer.
   state.onInput = () => {
     if (state.applying) return;
     ensureButton(state);
@@ -439,7 +420,7 @@ function registerCompose(composeEl) {
   };
   composeEl.addEventListener('input', state.onInput);
 
-  // Expand/collapse mutates the editable without firing input (Probe B).
+  // Gmail's quote expand/collapse mutates the editable without firing input.
   // Observed on the editable only, never the compose chrome around it, or our
   // own badge and spinner changes would loop the analysis.
   state.contentObserver = new MutationObserver(() => {
@@ -455,10 +436,9 @@ function registerCompose(composeEl) {
 
   observeRecipientRow(state);
 
-  // Watch for compose close. A childList observer on the dialog's parent never
-  // sees our own writes, so it needs no `applying` gate. Gmail re-parents
-  // popups when it slides them sideways, so a removal is only a close once the
-  // node is still gone a tick later.
+  // Close watch on the dialog's parent: it never sees our writes, so no
+  // `applying` gate. Gmail re-parents popups when sliding them, so a removal is
+  // a close only if the node is still gone a tick later.
   if (state.closeRoot?.parentNode) {
     state.closeObserver = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
@@ -476,8 +456,8 @@ function registerCompose(composeEl) {
   }
 
   // Analyse once on registration so drafts (and any pre-filled compose) coach
-  // without waiting for input. Empty composes stay silent — analyzeCurrentDraft
-  // already guards on length. Never repeated on a later focus.
+  // without waiting for input. Empty composes stay silent: analyzeCurrentDraft
+  // guards on length. Never repeated on a later focus.
   pollForRecipientThenAnalyze(state);
 
   return state;
@@ -497,10 +477,9 @@ function activate(composeEl) {
   if (previous && previous !== state) setButtonFocused(previous, false);
   setButtonFocused(state, true);
 
-  // The card always repaints from THIS compose's last snapshot (or the hint),
-  // and its actions rebind to this compose. It reopens only when it was open
-  // and this compose has a result: close-then-reopen, so the existing fade
-  // marks the switch instead of a jump.
+  // Repaint from THIS compose's snapshot (or the hint) and rebind the actions to
+  // it. Reopens only if it was open and this compose has a result; the
+  // close-then-reopen lets the fade mark the switch instead of a jump.
   hideCoachingCard();
   paintCardFromState(state);
   if (cardWasOpen && state.card?.status === 'result') showCoachingCard(composeEl);
@@ -564,12 +543,9 @@ function pushUndoSnapshot(composeEl, snapshot) {
 }
 
 /**
- * Find Gmail's subject input for this compose.
- *
- * Pop-out / new-compose: inside `[role="dialog"]`.
- * Inline reply: NOT inside `.aO7` — it sits higher in `table.aoP` / the compose
- * form, often hidden until "Edit subject". Walking only `.aO7` made Subject
- * Use a silent no-op on every inline reply.
+ * Pop-out / new compose: inside `[role="dialog"]`. Inline reply: NOT inside
+ * `.aO7` but higher in `table.aoP` / the form, often hidden until "Edit subject".
+ * Searching only `.aO7` makes Subject Use a silent no-op on every inline reply.
  */
 function findSubjectInput(composeEl) {
   if (!composeEl) return null;
@@ -772,7 +748,7 @@ function showReasonPanel(container, text, className) {
     reason.className = `wl-reason ${className}`;
     const actions = container.querySelector('.wl-actions');
     if (actions && actions.parentNode) {
-      // Artifact: reason sits above the action row.
+      // The reason sits above the action row.
       actions.parentNode.insertBefore(reason, actions);
     } else {
       container.appendChild(reason);
@@ -799,7 +775,7 @@ function clearUndoRefusal(container) {
 
 /**
  * Subject row only when Gmail's subject field is visibly present.
- * Re-checked on renderResult, card show, and after undo — no poller/observer.
+ * Re-checked on renderResult, card show and after undo; no poller or observer.
  */
 function syncSubjectRow(container, result, composeEl) {
   if (!container) return;
@@ -901,7 +877,7 @@ function undoRewrite(container, composeEl) {
         !result.ok &&
         (result.reason === 'no-boundary' || result.reason === 'tree-changed')
       ) {
-        // Gate zone-1 only — subject still restores; keep stack for retry.
+        // Refuse zone 1 only: the subject still restores; keep the stack for retry.
         if (entry.subjectChanged) {
           setSubjectValue(composeEl, entry.subject);
         }
@@ -910,7 +886,7 @@ function undoRewrite(container, composeEl) {
         return;
       }
       if (!result.ok) {
-        // Throw / malformed — leave tree, clear undo state. Never innerHTML fallback.
+        // Throw or malformed: leave the tree, clear undo state. Never fall back to innerHTML.
         stack.length = 0;
         composeEl._wlSource = null;
         rehydrateActionRow(container, composeEl);
@@ -951,8 +927,8 @@ function undoRewrite(container, composeEl) {
       applyButtonVisuals(state);
     }
 
-    // Body undo (or any wroteBody pop) wakes primary — card still offers a rewrite
-    // the body no longer contains. Subject-only undo leaves body Applied when a
+    // A body undo (any wroteBody pop) wakes "Use this": the card still offers a
+    // rewrite the body no longer contains. Subject-only undo leaves body Applied when a
     // wroteBody entry remains on the stack.
     if (entry.wroteBody) {
       wakeUseThisButton(container, composeEl);
@@ -1024,7 +1000,7 @@ function getCard() {
   if (card?.isConnected) return card;
   document.querySelectorAll('.wl-card').forEach((el) => el.remove()); // exactly one
 
-  // Card on document.body — escapes .qz.aiL clip. Positioned fixed against the viewport.
+  // On document.body to escape Gmail's .qz.aiL clip; fixed against the viewport.
   card = document.createElement('div');
   card.className = 'wl-card';
   card.id = CARD_ID;
@@ -1084,10 +1060,9 @@ function showCoachingCard(composeEl) {
   startFollowingCard(composeEl);
 }
 
-// While the card is open it follows the active compose: capture-phase scroll,
-// window resize, the host's ResizeObserver, and one rect read per frame so a
-// docked popup that Gmail slides sideways re-anchors it. Everything stops when
-// the card closes.
+// While open, the card follows the active compose: capture-phase scroll, resize,
+// the host's ResizeObserver, and one rect read per frame so a popup Gmail slides
+// sideways re-anchors it. Everything stops when the card closes.
 function startFollowingCard(composeEl) {
   stopFollowingCard();
 
@@ -1163,11 +1138,9 @@ function startFollowingCard(composeEl) {
   cardVisibilityObserver.observe(composeEl);
 }
 
-// Visible Send-row wrapper for this compose. Fail closed: never document.
-// `.aDh` with a non-zero box — do not use [aria-label^=Send]; a 0×0 div.ua
-// also matches that. Measured 2026-09-24: the row sits in `.aDj`, which is
-// position:absolute inline and position:fixed in a popup (and when Gmail pins
-// the inline row on a tall thread).
+// Visible Send row for this compose; fail closed, never document. Match `.aDh`
+// with a non-zero box, not [aria-label^=Send]: a 0×0 div.ua matches that too.
+// The row sits in `.aDj`: absolute inline, fixed in a popup or a pinned row.
 function findVisibleComposeFooter(composeEl, host) {
   const scopes = [];
   const dialog = composeEl.closest('[role="dialog"]');
@@ -1256,11 +1229,9 @@ function buildButton(state) {
   return wrap;
 }
 
-// Mount inside the Send row (`.aDh`): an absolutely positioned child resolves
-// against `.aDj`, the row's own positioned wrapper on both surfaces, so it
-// rides the row wherever Gmail puts it — pinned or not — with no measuring
-// and no inline style on any Gmail node. Body mount is the fallback when no
-// row exists; it is today's clamp, kept as is.
+// In the Send row (`.aDh`) an absolute child resolves against `.aDj`, the row's
+// positioned wrapper, so it rides the row (pinned or not) with no measuring and
+// no inline style on Gmail nodes. The body mount is the fallback with no row.
 function mountButton(state) {
   const el = state.el;
   document
@@ -1326,7 +1297,7 @@ function refreshButtonPlacement(state) {
   }
   state.wrap.style.visibility = '';
   if (state.mount === 'body') {
-    // Option B clamp (kept for the fallback): the 44px wrap centres the 32px button.
+    // The 44px wrap centres the 32px button.
     const top = dock.bottom - BTN_BOTTOM_PAD_PX - BTN_SIZE_PX - BTN_WRAP_INSET_PX;
     const left = dock.right - BTN_RIGHT_PAD_PX - BTN_SIZE_PX - BTN_WRAP_INSET_PX;
     state.wrap.style.top = `${Math.round(top)}px`;
@@ -1335,8 +1306,8 @@ function refreshButtonPlacement(state) {
 }
 
 // One capture-phase scroll + resize follower for every body-mounted button,
-// rAF-throttled, installed only while such a button exists (never per compose:
-// that was WL-022).
+// rAF-throttled, installed only while such a button exists. Never one per
+// compose (WL-022).
 function syncBodyFollower() {
   const needed = [...liveComposes].some((s) => s.mount === 'body');
   if (needed && !bodyFollowHandler) {
@@ -1484,7 +1455,7 @@ function paintCard(composeEl, data, { autoOpen }) {
   switch (data.status) {
     case 'analyzing':
       rememberFooterOpt(composeEl, body);
-      // Artifact state 10: keep recipient in the header when already known (e.g. regenerate).
+      // Keep the recipient in the header when already known (e.g. regenerate).
       setCardHeader(card, composeEl._wlLastResult?.recipient_summary || null);
       body.innerHTML = `
         <div class="wl-card-loading">
@@ -1515,7 +1486,7 @@ function paintCard(composeEl, data, { autoOpen }) {
         <p class="wl-hint">
           We couldn't find a Wavelength account for ${escapeHtml(data.emails?.[0] || 'this recipient')}. Check that the email matches their Wavelength account.
         </p>
-        <a class="wl-invite-btn" href="${APP_URL}/invite" target="_blank" rel="noopener noreferrer">Invite them</a>
+        <a class="wl-invite-btn" href="${APP_URL}/dashboard/team" target="_blank" rel="noopener noreferrer">Invite them</a>
       `;
       break;
 
@@ -1536,17 +1507,15 @@ function paintCard(composeEl, data, { autoOpen }) {
       if (state.appliedEventId && state.appliedEventId === data.result?.event_id) {
         markUseThisApplied(body);
       }
-      // Auto-show when a result is ready — for the active compose only.
+      // Auto-show a ready result, for the active compose only.
       if (autoOpen) showCoachingCard(composeEl);
       break;
   }
 }
 
-// Place the card in viewport coords, anchored to the button. Host-relative CSS
-// placement was deleted — under position:fixed on body those rules pin to the
-// viewport corner / use viewport percentages (WL-050 verification trap).
-// WL-091: the card also stays clear of Gmail's Send row; when neither above nor
-// below has room it moves to the left of the button.
+// Viewport coords, anchored to the button. No host-relative CSS: under
+// position:fixed on body it pins to the viewport corner (WL-050 trap). WL-091:
+// stay clear of the Send row; with no room above or below, go left of the button.
 function positionCoachingCard(composeEl) {
   if (!isActive(composeEl)) return;
   const state = getState(composeEl);
@@ -1605,11 +1574,9 @@ function positionCoachingCard(composeEl) {
 }
 
 // ─── Dismissal: one click and one keydown listener for the one card ──
-// A click inside the active compose keeps the card open (WL-008); Send and
-// Discard close it at once; a click into another compose is a switch (the
-// focusin already did it, and activate decided the card); Gmail's own popovers
-// are neutral; anything else closes it. Escape closes it unless something
-// closer to the user already consumed the key.
+// Clicks in the active compose keep the card open (WL-008); Send and Discard close
+// it; another compose switches; Gmail popovers are neutral; the rest close. Escape
+// closes unless already consumed. See docs/chrome-extension.md, "The card".
 function isSendOrDiscard(el) {
   const control = el.closest('[role="button"]');
   if (!control || !control.closest('.aDh')) return false;
@@ -1654,7 +1621,6 @@ function renderResult(container, result, recipientEmails, composeEl) {
 
   // Subject row is inserted by syncSubjectRow when the field is visibly present.
 
-  // Suggested rewrite — render with paragraph formatting
   if (result.suggested_rewrite) {
     const formattedRewrite = escapeHtml(result.suggested_rewrite)
       .replace(/\n\n/g, '</p><p>')
@@ -1662,7 +1628,7 @@ function renderResult(container, result, recipientEmails, composeEl) {
       .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
       .replace(/\*(.+?)\*/g, '<i>$1</i>');
 
-    // Artifact order: rewrite → actions → footer checkbox → tip (tip appended below).
+    // Order: rewrite, actions, footer checkbox, then the tip (appended below).
     html += `
       <div class="wl-rewrite-section">
         <div class="wl-rewrite-text"><p>${formattedRewrite}</p></div>
@@ -1699,7 +1665,7 @@ function renderResult(container, result, recipientEmails, composeEl) {
 
   syncSubjectRow(container, result, composeEl);
 
-  // Wire up "Use this" — store handler so wakeUseThisButton can re-bind after undo.
+  // Stored so wakeUseThisButton can re-bind "Use this" after undo.
   container._wlOnUse = () =>
     applyRewrite(
       result.suggested_rewrite,
@@ -1719,8 +1685,8 @@ function renderResult(container, result, recipientEmails, composeEl) {
     });
   }
 
-  // Wire up "Regenerate" — does not push; wakes primary on next result.
-  // Coaches the source draft behind this card, not the box (WL-004).
+  // Regenerate pushes no undo entry; "Use this" wakes on the next result. It
+  // coaches the source draft behind this card, not the box (WL-004).
   const regenBtn = container.querySelector('[data-action="regen"]');
   if (regenBtn) {
     regenBtn.addEventListener('click', () => {
@@ -1733,42 +1699,30 @@ function renderResult(container, result, recipientEmails, composeEl) {
   syncUseThisEligibility(container, composeEl);
 }
 
-// Two pieces of state that look alike and must never be merged:
-//   state.lastDraft    — dedupe key. Always the live zone-1 text, on every path.
-//                        state.lastRecipients is its other half: the same text
-//                        addressed to someone else is a new draft (WL-007).
-//   composeEl._wlSource — what the card on screen was coached from ({ draft,
-//                         subject }). Apply never touches it; undo restores it.
-// After "Use this" the box holds our own rewrite, so any path that reads the
-// box to find "what the user wrote" gets the rewrite. Regenerate passes
-// `{ regen: true }` and coaches the source instead (WL-004).
+// Never merge: state.lastDraft is the dedupe key (always the live zone-1 text);
+// composeEl._wlSource is what the card was coached from. After "Use this" the box
+// holds our rewrite, so Regenerate coaches the source (WL-004). See
+// docs/chrome-extension.md, "Source draft vs live box".
 async function analyzeCurrentDraft(composeEl, opts = {}) {
-  // This run belongs to one compose. After every await, bail if that compose is
-  // gone or a newer run has started — otherwise a stale result paints (and
-  // Apply writes) the wrong draft.
+  // After every await, bail if this compose is gone or a newer run has started,
+  // or a stale result paints (and Apply writes) the wrong draft.
   const state = getState(composeEl);
   if (!isAlive(state)) return;
 
-  // Zone 1 only — not the signature, quoted thread, or Wavelength footer.
-  // See docs/plans/read-path-zone1.md. Must not mirror write-path refusal.
+  // Zone 1 only: not the signature, quoted thread or Wavelength footer. Must not
+  // mirror the write-path refusal; see docs/chrome-extension.md, "The read path
+  // is allowed to disagree with the write path".
   const live = extractZone1Draft(composeEl);
-  // Regenerate coaches the source — unless the box holds an edit nobody has
+  // Regenerate coaches the source, unless the box holds an edit nobody has
   // analysed yet (live !== lastDraft). The user typed that, so coach it.
   const source = opts.regen && live === state.lastDraft ? composeEl._wlSource : null;
   const draft = source ? source.draft : live;
   if (!draft || draft.length < 5) return;
   const recipientEmails = extractRecipientEmails(composeEl);
   const recipients = recipientEmails.join('\n');
-  // The key (lastDraft, lastRecipients) always describes what the card shows,
-  // so the same text for the same row is never coached twice, and any change
-  // to either re-runs: adding a chip after writing, removing the extra one,
-  // switching back to the recipient whose result the card had (WL-007).
-  // Every path that paints a card stamps both halves. A no-profile card and a
-  // failed request also set retryPending, so the next body-driven run retries
-  // them (the address may sign up, the request may succeed); a row-only run
-  // never does, or Gmail folding the To row on blur would re-send. On the regen
-  // path nothing is retried: the box holds the rewrite, and coaching it through
-  // a path nobody clicked is the WL-004 trap.
+  // The key (lastDraft, lastRecipients) is what the card shows; a change to either
+  // re-runs (WL-007). retryPending re-runs a no-profile or failed card on a body
+  // change only: never row-only (Gmail folds the row on blur), never regen (WL-004).
   const retry = state.retryPending && !opts.rowOnly;
   if (!opts.regen && !retry && live === state.lastDraft && recipients === state.lastRecipients) {
     return;
@@ -1859,12 +1813,9 @@ function reportAnalysisError(composeEl, message) {
 }
 
 // ─── Recipient extraction ────────────────────────────────────────────
-// Walk up from the compose body until an ancestor contains recipient-row chips.
-// Resolve at call time (not attach) so From-alias switches that move the To
-// row mid-session are still found. Reject any ancestor that also contains a
-// different message-body editable — that means we escaped into another thread.
-// Thread message-header chips match RECIPIENT_CHIP_SELECTOR too; only chips
-// inside a compose To/Cc/Bcc row count (WL-047 reopen-from-Drafts).
+// Resolved at call time, as a From-alias switch moves the To row. Thread-header
+// chips match RECIPIENT_CHIP_SELECTOR too, so only chips in a compose To/Cc/Bcc
+// row count (WL-047 reopen-from-Drafts).
 const RECIPIENT_CHIP_SELECTOR =
   '[data-hovercard-id], .afV [email], .aoD.hl [email], span[email]';
 const RECIPIENT_ROW_SELECTOR = '.aoD, .afV, [aria-label*="To"], [aria-label*="Recipients"]';
@@ -1900,6 +1851,7 @@ function findRecipientScope(composeEl) {
       continue;
     }
 
+    // Another message-body editable here means we escaped into another thread.
     const foreignCompose = [...node.querySelectorAll(
       '[contenteditable="true"][aria-label]'
     )].some(
@@ -1917,11 +1869,9 @@ function extractRecipientEmails(composeEl) {
   if (!scope) return emails;
 
   const chips = [...scope.querySelectorAll(RECIPIENT_CHIP_SELECTOR)].filter(isRecipientRowChip);
-  // Gmail's folded "Recipients" summary (`.aoD.hl`) keeps the previous
-  // addresses until the row is folded again, so while the row is open it can
-  // disagree with the live chips (probed 2026-09-24: a swap read as two
-  // recipients until blur). It counts only when no live chip exists, which is
-  // the reopened-draft case where the row has not rendered yet (WL-047).
+  // Gmail's folded "Recipients" summary (`.aoD.hl`) keeps stale addresses while
+  // the row is open (a swap reads as two recipients until blur). It counts only
+  // with no live chip: a reopened draft whose row has not rendered (WL-047).
   const live = chips.filter((el) => !el.closest('.aoD.hl'));
   const recipientChips = live.length > 0 ? live : chips;
 
@@ -1962,7 +1912,7 @@ async function resolveEmails(emails) {
   return ids;
 }
 
-// ─── "Use this" — replace zone 1 only (closes WL-002) ────────────────
+// ─── "Use this": replace zone 1 only (closes WL-002) ─────────────────
 var REFUSAL_REASON =
   "Gmail isn't marking where your signature starts here, so we can't replace just your message.";
 
@@ -2022,7 +1972,7 @@ function showRewriteRefusal(container, composeEl) {
 
   showReasonPanel(container, REFUSAL_REASON, 'wl-refuse-reason');
 
-  // Condition 2: do not wipe the Undo icon when the stack is non-empty.
+  // Do not wipe the Undo icon when the stack is non-empty.
   if (composeEl) {
     rehydrateActionRow(container, composeEl);
     positionCoachingCard(composeEl);
@@ -2094,7 +2044,7 @@ function applyRewrite(rewriteText, container, composeEl, eventId) {
   clearUndoRefusal(container);
 
   try {
-    // Resolve at apply-click — never cache (alias switch / quote expand / async signature).
+    // Resolve at apply-click, never cached: alias switch, quote expand, async signature.
     const zones = resolveZones(editable);
 
     if (shouldRefuseUseRewrite(zones, editable)) {
@@ -2125,7 +2075,7 @@ function applyRewrite(rewriteText, container, composeEl, eventId) {
     }
 
     editable.dispatchEvent(new Event('input', { bubbles: true }));
-    // Same string the analyse path stores — zone-1 plain text from the DOM.
+    // Same string the analyse path stores: zone-1 plain text from the DOM.
     if (state) state.lastDraft = extractZone1Draft(editable);
 
     updateSubjectIfNeeded(rewriteText, composeEl);
@@ -2185,7 +2135,7 @@ function updateSubjectIfNeeded(rewriteText, composeEl) {
   // Extract a subject suggestion from the rewrite text (first line or first sentence)
   const firstLine = rewriteText.split('\n')[0]?.trim() || '';
   if (firstLine.length > 10 && firstLine.length < 80 && !currentSubject) {
-    // Only suggest if subject is empty — use first line as subject
+    // Only when the subject is empty: use the first line
     subjectInput.value = firstLine;
     subjectInput.dispatchEvent(new Event('input', { bubbles: true }));
   }
@@ -2203,14 +2153,9 @@ function escapeHtml(str) {
 }
 
 // ─── CommonJS export (tests only) ────────────────────────────────────
-// Mirrors the pattern in zones.js. Chrome ignores this: a content script has
-// no `module`, so the guard is false and nothing here runs in the browser.
-//
-// This exists so the Jest suite can assert what gmail.js actually does instead
-// of hand-copying its logic into the test file. card-dismiss.spec.js documents
-// why that mattered: a reimplementation "will not fail if gmail.js changes or
-// regresses", and three footer defects shipped past the suite for exactly that
-// reason. Export what a test needs to drive real behaviour, nothing more.
+// Mirrors zones.js. A content script has no `module`, so this never runs in
+// Chrome. It lets the suite drive the real code instead of a hand-copied
+// version; export what a test needs, nothing more.
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     renderResult,

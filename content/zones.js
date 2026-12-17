@@ -2,7 +2,7 @@
  * Gmail compose zone detection (zones-v8).
  *
  * Pure helper: (Element) -> object. No globals, no DOM writes.
- * Resolve at apply-click — never cache the Range, boundary, or booleans.
+ * Resolve at apply-click: never cache the Range, boundary, or booleans.
  *
  * Content-script global when loaded via manifest; CommonJS export for Jest.
  */
@@ -64,10 +64,9 @@
   }
 
   /**
-   * Gmail leaves an empty gmail_signature node when the user deletes their
-   * signature in-compose. That is a positive signal they cleared it — not the
-   * same as a compose that never had a marker (plain-text / unmarked).
-   * An image-only signature is not "cleared": there is still something to protect.
+   * An empty gmail_signature node means the user deleted their signature
+   * in-compose, unlike a compose that never had a marker. An image-only
+   * signature is not "cleared": there is still something to protect.
    */
   function isClearedSignature(el) {
     if (!isSignatureMarker(el) || insideGmailQuote(el)) return false;
@@ -79,7 +78,7 @@
   /**
    * Signature-prelude chrome (zones-v8): `--`, <br clear="all">,
    * gmail_signature_prefix, plain <br> connectors, empty wrappers of those.
-   * Applied only when the winning marker is a signature — not a quote.
+   * Applied only when the winning marker is a signature, not a quote.
    */
   function isSignatureChrome(node) {
     if (!node) return false;
@@ -185,7 +184,7 @@
         // but does not contain the end boundary.
         if ((n.textContent || '').trim().length > 0 || n.querySelector('img')) {
           if (n.children.length === 0) return n;
-          // Has element children — continue walk to reach text/br first.
+          // Has element children: keep walking to reach text/br first.
           n = walker.nextNode();
           continue;
         }
@@ -264,10 +263,9 @@
     var corroboratedQuote = false;
     var clearedSignature = false;
     var imageOnlySignature = false;
-    // A real signature met before any quote sits directly under zone 1 on
-    // send. One placed after the quoted thread lands below the thread, where
-    // the reader's client collapses it, so it does not count here. Sent to the
-    // coach as has_signature so the rewrite stops adding its own closing.
+    // Only a signature before any quote counts (one after the thread is
+    // collapsed by the reader's client). Sent to the coach as has_signature so
+    // the rewrite stops adding its own closing.
     var signatureFollowsZone1 = false;
     var marker = null;
 
@@ -344,11 +342,9 @@
   }
 
   /**
-   * Nearest compose surface that can own this editable's trimmed-content
-   * control. Fail closed: no match → null. Never `.aO7` (too small) and
-   * never `document` (a thread's visible `div.ajR.h4` would leak in).
-   * Order measured 2026-08-26: dialog, then `table.aoP`, then `div.aoI`,
-   * then `div.et` (obfuscated; last resort).
+   * Nearest compose surface owning this editable's trimmed-content control
+   * (order measured 2026-08-26), else null. Never `.aO7` (too small) or
+   * `document` (a thread's visible `div.ajR.h4` would leak in).
    */
   function composeSurface(editable) {
     if (!isElement(editable) || !editable.closest) return null;
@@ -364,23 +360,15 @@
   function isVisibleBox(el) {
     // Production signal: offsetWidth/Height, measured 24×11 when Gmail is
     // holding trimmed content and 0×0 when it is not. jsdom always reports
-    // 0 — specs stub these properties. Do not substitute getComputedStyle;
+    // 0, so specs stub these properties. Do not substitute getComputedStyle;
     // display:block + 0×0 would then disagree with Gmail.
     return !!el && el.offsetWidth > 0 && el.offsetHeight > 0;
   }
 
   /**
-   * True when Gmail is holding a trimmed quote/signature for this compose,
-   * i.e. a whole-box write is recoverable from Gmail's own state (uet).
-   *
-   * Looks outside the editable (first helper in this module that does).
-   * Pure: no writes, no cache, resolved at call time.
-   *
-   * Both filters are load-bearing:
-   *   role="button" — the thread's control is `div.ajR.h4` with role null.
-   *   visibility    — a new compose has a `div.ajR[role="button"]` that is
-   *                   display:none, 0×0. Existence alone is a false positive.
-   * aria-label is English; corroboration only, never required.
+   * True when Gmail holds a trimmed quote/signature for this compose, so a
+   * whole-box write is recoverable from Gmail's own state. Both filters are
+   * load-bearing; see docs/chrome-extension.md, "When the write is allowed".
    */
   function gmailIsHoldingTrimmedContent(editable) {
     var surface = composeSurface(editable);
@@ -393,7 +381,7 @@
   }
 
   /**
-   * Write-policy (zones-v8). Pure decision — does not mutate.
+   * Write policy (zones-v8). Pure decision: does not mutate.
    * Test separately from resolveZones so a wrong refusal cannot hide a wrong range.
    */
   function shouldRefuseUseRewrite(zones, editable) {
@@ -407,10 +395,9 @@
     // Image-only signature: empty text so it does not corroborate, but the
     // img is still Gmail's to keep. A whole-box write would destroy it.
     if (zones.imageOnlySignature) return true;
-    // No signature marker, no quote. The box is the message — including a
-    // draft reopened after the user deleted their signature (Gmail drops the
-    // empty node on save). Unmarked plain-text signatures are the residual
-    // risk; Use this is allowed because blocking it is worse for the common case.
+    // No marker, no quote: the box is the message (also a reopened draft whose
+    // signature was deleted; Gmail drops the empty node on save). Unmarked
+    // plain-text signatures are an accepted risk: blocking is worse.
     return false;
   }
 
@@ -423,12 +410,9 @@
   }
 
   /**
-   * Insert the Wavelength footer (zone 4).
-   * With a corroborated boundary: before insertPoint (above signature/quote).
-   * With none: append. After 0.2.33 the no-boundary write is allowed, so the
-   * footer belongs at the end of the message-only box. If Gmail later
-   * reattaches a held signature, that block lands below this.
-   * Idempotent: an existing mywavelength.ai link outside a quote is left alone.
+   * Zone 4 footer: before insertPoint with a corroborated boundary, else appended
+   * (a held signature Gmail reattaches lands below it). Idempotent: an existing
+   * mywavelength.ai link outside a quote is left alone.
    */
   function hasWavelengthFooter(editable) {
     if (!isElement(editable) || !editable.querySelectorAll) return false;
@@ -487,7 +471,7 @@
     return { ok: true };
   }
 
-  // ─── Read path (WL-002 read half) ───────────────────────────────────
+  // Read path (WL-002 read half)
 
   var BLOCK_TAGS = {
     DIV: 1,
@@ -631,12 +615,9 @@
   }
 
   /**
-   * Plain text of zone 1 for analysis / lastDraft.
-   *
-   * - Corroborated boundary → zone1 Range text (signature/quote excluded).
-   * - No boundary → whole editable (read must not mirror write refusal).
-   * - Empty zone1 (e.g. signature-only) → '' so the analyze guard skips.
-   * - Wavelength footer (zone 4) always stripped via href finder.
+   * Plain text of zone 1 for analysis and lastDraft, footer always stripped.
+   * No boundary: the whole editable (read must not mirror write refusal).
+   * Empty zone1 (e.g. signature-only): '' so the analyze guard skips.
    */
   function extractZone1Draft(editable) {
     if (!isElement(editable)) return '';
@@ -667,20 +648,10 @@
   }
 
   /**
-   * Restore zone 1 from a stored HTML snapshot.
-   *
-   * opts.heldAtApply: whether Gmail was holding trimmed content when the
-   * snapshot was taken. Whole-box restore is only safe into the same state:
-   *   held at apply AND still held  → collapsed box unchanged, restore
-   *   held at apply AND now not held → user expanded → refuse 'tree-changed'
-   *     (plain-text expand paints quote/signature with no markers; restoring
-   *     the collapsed-era snapshot would overwrite them)
-   *   not held at apply → safety net for a whole-box write on a nothing-held
-   *     tree (the write path itself still refuses those)
-   *
-   * With a corroborated boundary the Range path applies, same as the write.
-   * Never falls back to editable.innerHTML. On throw: tree may be partial;
-   * caller must treat ok:false as "do not assume success".
+   * Restore zone 1 from a stored HTML snapshot. A whole-box restore refuses
+   * ('tree-changed') when Gmail held trimmed content at apply but no longer does;
+   * see docs/chrome-extension.md, "Undo". Never falls back to editable.innerHTML.
+   * On ok:false the tree may be partial: callers must not assume success.
    */
   function restoreZone1Html(editable, html, opts) {
     if (!isElement(editable)) {

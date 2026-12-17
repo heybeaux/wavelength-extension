@@ -1,4 +1,3 @@
-// Popup functionality for Wavelength Chrome Extension
 document.addEventListener('DOMContentLoaded', async () => {
   const loginSection = document.getElementById('login-section');
   const connectedSection = document.getElementById('connected-section');
@@ -32,7 +31,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      // Validate the token against the API — local JWT decode alone doesn't catch expiry
+      // Validate against the API: a local JWT decode alone doesn't catch expiry
       const validation = await chrome.runtime.sendMessage({
         type: 'API_CALL',
         endpoint: '/auth/me',
@@ -40,7 +39,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
 
       if (validation?.error) {
-        // Token is invalid/expired — AUTH_EXPIRED already cleared it in background.js
+        // Invalid or expired: AUTH_EXPIRED already cleared it in background.js
         showSection(loginSection);
         return;
       }
@@ -58,8 +57,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Sign In — open the web app's extension auth page via window.open
-  // so that window.opener is set and postMessage works back to this popup
+  // window.open (not a tab API) so window.opener is set and the auth page can
+  // postMessage back to this popup
   signInBtn.addEventListener('click', () => {
     authWindow = window.open(
       'https://mywavelength.ai/auth/extension',
@@ -68,7 +67,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     );
   });
 
-  // Sign Out
   signOutBtn.addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'CLEAR_TOKEN' });
     userEmail.textContent = '';
